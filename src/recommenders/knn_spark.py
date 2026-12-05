@@ -116,6 +116,9 @@ class SparkKNNRecommender:
     def load(self, path: Path | str, songs: DataFrame) -> "SparkKNNRecommender":
         """Load a saved pipeline and hash the given songs with it."""
         self.pipeline_model = PipelineModel.load(str(path))
+        lsh_model = self.pipeline_model.stages[-1]
+        self.bucket_length = float(lsh_model.getBucketLength())
+        self.num_hash_tables = int(lsh_model.getNumHashTables())
         imputer = self.pipeline_model.stages[0]
         self.feature_columns = list(imputer.getInputCols())
         songs = songs.select(

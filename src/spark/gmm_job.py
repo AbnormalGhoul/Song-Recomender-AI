@@ -4,35 +4,11 @@
 import argparse
 from pathlib import Path
 
-from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql import functions as F
+from pyspark.sql import SparkSession
 
 from src.config import DEFAULT_RECOMMENDATION_COUNT, PARQUET_DIR, SPARK_MASTER, SPARK_SHUFFLE_PARTITIONS
 from src.recommenders.gmm_spark import SparkGMMRecommender
-
-def _seed_id(songs: DataFrame, args: argparse.Namespace) -> str:
-    if args.song_id is not None:
-        row = songs.filter(F.col("song_id") == args.song_id).select("song_id").first()
-        if row is None:
-            raise SystemExit(f"Song ID '{args.song_id}' not found.")
-        return row.song_id
-
-    matches = (
-        songs.filter(
-            (F.lower(F.trim("title")) == args.title.strip().lower())
-            & (F.lower(F.trim("artist")) == args.artist.strip().lower())
-        )
-        .select("song_id")
-        .distinct()
-        .limit(5)
-        .collect()
-    )
-    if not matches:
-        raise SystemExit(f"Song '{args.title}' by '{args.artist}' not found.")
-    if len(matches) > 1:
-        ids = ", ".join(row.song_id for row in matches)
-        raise SystemExit(f"More than one song matched. Run again with --song-id. Matching IDs: {ids}")
-    return matches[0].song_id
+from src.spark.song_lookup import find_song_id
 
 
 def main() -> None:
@@ -67,7 +43,9 @@ def main() -> None:
     spark.sparkContext.setLogLevel("WARN")
     try:
         songs = spark.read.parquet(str(args.parquet))
-        song_id = _seed_id(songs, args)
+        song_id = find_song_id(
+            songs, song_id=args.song_id, title=args.title, artist=args.artist
+        )
         model = SparkGMMRecommender(n_components=args.components, seed=args.seed)
         model.fit(songs)
         recommendations = model.recommend(song_id, n=args.k).collect()

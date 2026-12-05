@@ -104,6 +104,15 @@ to `results/dbscan_benchmark.json`:
 docker compose run --rm app python -m src.spark.dbscan_benchmark --queries 20
 ```
 
+Spark KNN jobs save the fitted pipeline under `models/knn_spark`. Add
+`--load-model` to a `recommend`, `evaluate`, or `precompute` command to reuse
+that pipeline and skip training. The job still reads and indexes the Parquet
+catalog for recommendations:
+
+```bash
+docker compose run --rm app python -m src.spark.knn_job recommend --load-model --title "Song Title" --artist "Artist"
+```
+
 *(Alternatively, you can run `./start.sh` to see a quick overview of the available project commands).*
 
 ## Recommender Models

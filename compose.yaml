@@ -23,6 +23,7 @@ services:
     volumes:
       - ./data:/app/data:ro
       - ./data/parquet:/app/parquet
+      - ./models:/app/models
       - ./results:/app/results
 
 volumes:

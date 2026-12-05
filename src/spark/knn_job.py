@@ -30,6 +30,7 @@ from src.config import (
 )
 from src.recommenders.knn_spark import SparkKNNRecommender
 from src.spark.session import get_spark
+from src.spark.song_lookup import find_song_id
 
 MODEL_PATH = MODEL_DIR / "knn_spark"
 
@@ -57,25 +58,18 @@ def _fit(args, spark):
         bucket_length=args.bucket_length,
         num_hash_tables=args.hash_tables,
     )
-    _, fit_s = _timed(model.fit, songs)
-    model.save(MODEL_PATH)
-    return model, songs, count, load_s, fit_s
-
-
-def _seed_id(model, songs, title, artist) -> str:
-    normalize = lambda v: " ".join(v.casefold().split())
-    rows = (
-        songs.filter(
-            (F.lower(F.trim("title")) == normalize(title))
-            & (F.lower(F.trim("artist")) == normalize(artist))
-        )
-        .select("song_id")
-        .limit(1)
-        .collect()
-    )
-    if not rows:
-        raise SystemExit(f"Song '{title}' by '{artist}' not found.")
-    return rows[0]["song_id"]
+    if args.load_model:
+        if not MODEL_PATH.exists():
+            raise SystemExit(
+                f"No saved KNN model at {MODEL_PATH}. Run once without --load-model first."
+            )
+        _, model_load_s = _timed(model.load, MODEL_PATH, songs)
+        fit_s = 0.0
+    else:
+        _, fit_s = _timed(model.fit, songs)
+        model.save(MODEL_PATH)
+        model_load_s = 0.0
+    return model, songs, count, load_s, fit_s, model_load_s
 
 
 def _print_recs(df, label):
@@ -88,16 +82,21 @@ def _print_recs(df, label):
 
 def cmd_recommend(args) -> None:
     spark = get_spark("SongRecommender-KNN")
-    model, songs, count, _, fit_s = _fit(args, spark)
-    seed = _seed_id(model, songs, args.title, args.artist)
+    model, songs, count, _, fit_s, model_load_s = _fit(args, spark)
+    seed = find_song_id(songs, title=args.title, artist=args.artist)
     recs, q_s = _timed(model.recommend, seed, args.k)
-    print(f"Indexed {count:,} songs (fit {fit_s:.2f} s). Query took {q_s:.2f} s.")
+    preparation = (
+        f"model load {model_load_s:.2f} s"
+        if args.load_model
+        else f"fit {fit_s:.2f} s"
+    )
+    print(f"Indexed {count:,} songs ({preparation}). Query took {q_s:.2f} s.")
     _print_recs(recs, f"Spark KNN (LSH) recommendations for '{args.title}' by {args.artist}")
 
 
 def cmd_evaluate(args) -> None:
     spark = get_spark("SongRecommender-KNN-Evaluate")
-    model, songs, count, load_s, fit_s = _fit(args, spark)
+    model, songs, count, load_s, fit_s, model_load_s = _fit(args, spark)
     k = args.k
 
     seeds = [
@@ -121,7 +120,7 @@ def cmd_evaluate(args) -> None:
 
     # Sample output for the report
     sample_id = (
-        _seed_id(model, songs, args.title, args.artist)
+        find_song_id(songs, title=args.title, artist=args.artist)
         if args.title and args.artist
         else seeds[0]
     )
@@ -143,6 +142,7 @@ def cmd_evaluate(args) -> None:
         "queries": len(seeds),
         "parquet_load_s": round(load_s, 3),
         "fit_s": round(fit_s, 3),
+        "model_load_s": round(model_load_s, 3),
         "lsh_query_mean_s": round(statistics.mean(approx_times), 3),
         "lsh_query_median_s": round(statistics.median(approx_times), 3),
         "lsh_query_p95_s": round(p95(approx_times), 3),
@@ -153,7 +153,7 @@ def cmd_evaluate(args) -> None:
     }
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    tag = f"b{args.bucket_length}_t{args.hash_tables}"
+    tag = f"b{model.bucket_length}_t{model.num_hash_tables}"
     (RESULTS_DIR / f"knn_spark_metrics_{tag}.json").write_text(json.dumps(metrics, indent=2))
     sample.to_csv(RESULTS_DIR / f"knn_spark_sample_{tag}.csv", index=False)
 
@@ -163,9 +163,10 @@ def cmd_evaluate(args) -> None:
         f"| Songs indexed | {count:,} |",
         f"| Features | {', '.join(model.feature_columns)} |",
         f"| Spark master / parallelism | {metrics['spark_master']} / {metrics['default_parallelism']} |",
-        f"| LSH params | bucketLength={args.bucket_length}, numHashTables={args.hash_tables} |",
+        f"| LSH params | bucketLength={model.bucket_length}, numHashTables={model.num_hash_tables} |",
         f"| Parquet load time | {metrics['parquet_load_s']} s |",
         f"| Fit time (impute + scale + normalize + LSH, cached) | {metrics['fit_s']} s |",
+        f"| Saved model load time | {metrics['model_load_s']} s |",
         f"| LSH query latency, mean / median / p95 ({len(seeds)} queries) | "
         f"{metrics['lsh_query_mean_s']} / {metrics['lsh_query_median_s']} / {metrics['lsh_query_p95_s']} s |",
         f"| Exact (full scan) query latency, mean | {metrics['exact_query_mean_s']} s |",
@@ -191,7 +192,7 @@ def cmd_evaluate(args) -> None:
 
 def cmd_precompute(args) -> None:
     spark = get_spark("SongRecommender-KNN-Precompute")
-    model, _, count, _, fit_s = _fit(args, spark)
+    model, _, count, _, fit_s, model_load_s = _fit(args, spark)
 
     started = time.perf_counter()
     recs = model.precompute_all(k=args.k, min_similarity=args.min_similarity)
@@ -209,9 +210,14 @@ def cmd_precompute(args) -> None:
 
     written = spark.read.parquet(str(out))
     covered = written.select("song_id").distinct().count()
+    preparation = (
+        f"model load {model_load_s:.2f} s"
+        if args.load_model
+        else f"fit {fit_s:.2f} s"
+    )
     print(
         f"Precomputed {written.count():,} recommendations for {covered:,} of "
-        f"{count:,} songs in {elapsed:.2f} s (fit {fit_s:.2f} s) -> {out}"
+        f"{count:,} songs in {elapsed:.2f} s ({preparation}) -> {out}"
     )
 
 
@@ -224,17 +230,20 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     rec = sub.add_parser("recommend", help="Recommend songs for one seed song")
+    rec.add_argument("--load-model", action="store_true", help="Load the saved KNN pipeline")
     rec.add_argument("--title", required=True)
     rec.add_argument("--artist", required=True)
     rec.set_defaults(func=cmd_recommend)
 
     ev = sub.add_parser("evaluate", help="Timing + recall@k metrics for the report")
+    ev.add_argument("--load-model", action="store_true", help="Load the saved KNN pipeline")
     ev.add_argument("--queries", type=int, default=20)
     ev.add_argument("--title")
     ev.add_argument("--artist")
     ev.set_defaults(func=cmd_evaluate)
 
     pre = sub.add_parser("precompute", help="Offline top-k for every song")
+    pre.add_argument("--load-model", action="store_true", help="Load the saved KNN pipeline")
     pre.add_argument("--min-similarity", type=float, default=0.95)
     pre.add_argument("--to-mongo", action="store_true")
     pre.set_defaults(func=cmd_precompute)
