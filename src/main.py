@@ -13,7 +13,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Spark DBSCAN song recommender")
     parser.add_argument("--title", required=True, help="Song title")
     parser.add_argument("--artist", required=True, help="Song artist")
-    parser.add_argument("--eps", type=float, default=0.5, help="DBSCAN radius")
+    parser.add_argument("--eps", type=float, help="DBSCAN radius (default: 3 with timbre, 0.5 otherwise)")
     parser.add_argument(
         "--min-samples", type=int, default=5,
         help="Minimum songs in an epsilon neighborhood",

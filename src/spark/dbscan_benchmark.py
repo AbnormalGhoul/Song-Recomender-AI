@@ -65,7 +65,7 @@ def _container_limits() -> dict[str, float | int | None]:
 def benchmark(
     query_count: int = 20,
     recommendation_count: int = 10,
-    eps: float = 0.5,
+    eps: float | None = None,
     min_samples: int = 5,
     sample_seed: int = 42,
 ) -> dict:
@@ -219,7 +219,7 @@ def benchmark(
                 "features": recommender.feature_columns,
             },
             "parameters": {
-                "eps": eps,
+                "eps": recommender.eps,
                 "min_samples": min_samples,
                 "recommendations": recommendation_count,
                 "queries": len(seeds),
@@ -279,7 +279,7 @@ def main() -> None:
     )
     parser.add_argument("--queries", type=int, default=20)
     parser.add_argument("--recommendations", type=int, default=10)
-    parser.add_argument("--eps", type=float, default=0.5)
+    parser.add_argument("--eps", type=float, help="DBSCAN radius (default: 3 with timbre, 0.5 otherwise)")
     parser.add_argument("--min-samples", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(

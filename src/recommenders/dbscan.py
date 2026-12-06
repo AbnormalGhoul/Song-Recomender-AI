@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from pyspark import RDD, StorageLevel
 from pyspark.sql import DataFrame, Row, SparkSession
@@ -23,7 +24,12 @@ from src.config import (
     MONGODB_DATABASE,
     MONGODB_URI,
     SONG_FEATURES,
+    TIMBRE_FEATURES,
 )
+
+SCALAR_EPS = 0.5
+TIMBRE_EPS = 3.0
+
 
 class DBSCANRecommender:
     """Distributed DBSCAN with an epsilon grid index and Spark RDD operations.
@@ -35,14 +41,14 @@ class DBSCANRecommender:
 
     def __init__(
         self,
-        eps: float = 0.5,
+        eps: float | None = None,
         min_samples: int = 5,
         recommendation_count: int = DEFAULT_RECOMMENDATION_COUNT,
         spark: SparkSession | None = None,
         max_label_iterations: int = 1000,
     ):
-        if eps <= 0:
-            raise ValueError("eps must be positive.")
+        if eps is not None and (not np.isfinite(eps) or eps <= 0):
+            raise ValueError("eps must be finite and positive.")
         if min_samples < 1:
             raise ValueError("min_samples must be at least 1.")
         if recommendation_count < 1:
@@ -50,7 +56,8 @@ class DBSCANRecommender:
         if max_label_iterations < 1:
             raise ValueError("max_label_iterations must be positive.")
 
-        self.eps = float(eps)
+        self._requested_eps = eps
+        self.eps = SCALAR_EPS if eps is None else float(eps)
         self.min_samples = int(min_samples)
         self.recommendation_count = int(recommendation_count)
         self.max_label_iterations = int(max_label_iterations)
@@ -144,6 +151,10 @@ class DBSCANRecommender:
             raise ValueError("No usable numeric feature values were found.")
 
         self.feature_columns = valid_features
+        if self._requested_eps is None:
+            # The old radius is too small once timbre features are standardized.
+            has_timbre = any(name in TIMBRE_FEATURES for name in valid_features)
+            self.eps = TIMBRE_EPS if has_timbre else SCALAR_EPS
         numeric_names = [f"__numeric_{name}" for name in valid_features]
         imputed = casted
         for name in numeric_names:
@@ -179,7 +190,10 @@ class DBSCANRecommender:
         return self
 
     def _cluster(self, working: DataFrame) -> None:
-        dimensions = len(self._scaled_columns)
+        # A grid across every feature would grow exponentially with the timbre
+        # columns. Index at most four coordinates; pruning on their distance
+        # cannot remove a pair within eps in the full feature space.
+        grid_dimensions = min(4, len(self._scaled_columns))
         eps_squared = self.eps * self.eps
         eps = self.eps
         minimum_samples = self.min_samples
@@ -197,18 +211,25 @@ class DBSCANRecommender:
         )
 
         def cell(vector: tuple[float, ...]) -> tuple[int, ...]:
-            return tuple(int(value // eps) for value in vector)
+            return tuple(int(value // eps) for value in vector[:grid_dimensions])
 
-        cells = points.map(lambda item: (cell(item[1][0]), item)).groupByKey().mapValues(
-            list
-        ).persist(StorageLevel.MEMORY_AND_DISK)
+        def pack_cell(members):
+            ids, vectors = zip(*members)
+            return np.asarray(ids), np.asarray(vectors)
+
+        cells = (
+            points.map(lambda item: (cell(item[1][0]), (item[0], item[1][0])))
+            .groupByKey()
+            .mapValues(pack_cell)
+            .persist(StorageLevel.MEMORY_AND_DISK)
+        )
 
         def candidate_cells(item: tuple[int, tuple[tuple[float, ...], dict]]):
             point_id, (vector, _) = item
             base = cell(vector)
 
             def visit(dimension: int, key: tuple[int, ...], min_distance: float):
-                if dimension == dimensions:
+                if dimension == grid_dimensions:
                     yield key, (point_id, vector)
                     return
                 value = vector[dimension]
@@ -223,13 +244,11 @@ class DBSCANRecommender:
             yield from visit(0, (), 0.0)
 
         def nearby_pairs(item):
-            _, ((point_id, vector), members) = item
-            for other_id, (other_vector, _) in members:
-                distance_squared = sum(
-                    (left - right) ** 2 for left, right in zip(vector, other_vector)
-                )
-                if distance_squared <= eps_squared:
-                    yield point_id, other_id
+            _, ((point_id, vector), (other_ids, other_vectors)) = item
+            gaps = other_vectors - vector
+            distances_squared = np.einsum("ij,ij->i", gaps, gaps)
+            for other_id in other_ids[distances_squared <= eps_squared]:
+                yield point_id, int(other_id)
 
         neighbors = (
             points.flatMap(candidate_cells)
