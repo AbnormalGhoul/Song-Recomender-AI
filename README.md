@@ -115,6 +115,44 @@ docker compose run --rm app python -m src.spark.knn_job recommend --load-model -
 
 *(Alternatively, you can run `./start.sh` to see a quick overview of the available project commands).*
 
+## Streamlit UI
+
+After installing `requirements.txt`, run this from the repository root:
+
+```bash
+python -m streamlit run src/streamlit_app.py
+```
+
+On first load, the app checks MongoDB for songs. If the catalog is empty, it
+imports the Million Song Dataset from `data/`. Place extracted `.h5` files or a
+`.tar.gz`, `.tgz`, or `.tar` archive there. If startup fails, fix the connection
+or dataset and click **Retry**.
+
+Enter a song title and artist, choose an algorithm, and submit to see ranked
+recommendations. KNN is selected by default. The UI trains each selected
+algorithm on the MongoDB catalog the first time you use it and reuses the
+fitted model until Streamlit restarts. The first search takes longer,
+especially for DBSCAN.
+The UI uses Spark and Java and reads from MongoDB directly.
+
+On native Windows, Spark also needs the [Hadoop Windows tools](https://github.com/dotnet/spark/blob/main/docs/building/windows-instructions.md#pre-requisites).
+Put them in `.venv/hadoop-windows/bin` or set `HADOOP_HOME` to the directory
+containing their `bin` folder. Local Spark uses Java from `JAVA_HOME` or your
+`PATH`. To use the project's virtual environment from PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run src/streamlit_app.py
+```
+
+To use the Compose MongoDB service, build and run the UI in the existing app
+container. It uses the catalog in the Compose MongoDB volume and can import from
+the mounted `data/` directory when that volume is empty.
+
+```bash
+docker compose build app
+docker compose run --rm -p 127.0.0.1:8501:8501 app python -m streamlit run src/streamlit_app.py --server.address 0.0.0.0
+```
+
 ## Recommender Models
 We implement four different machine learning approaches to compare recommendation quality:
 - **KNN (K-Nearest Neighbors):** Finds the closest songs in the feature space using cosine similarity.

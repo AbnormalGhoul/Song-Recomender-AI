@@ -77,10 +77,22 @@ class SparkKNNRecommender:
         if not self.feature_columns:
             raise ValueError("No usable numeric song features were found.")
 
+        numeric_features = {
+            name: F.col(name).cast("double") for name in self.feature_columns
+        }
         songs = songs.select(
             *[F.col(c) for c in OUTPUT_COLUMNS if c in songs.columns],
-            *[F.col(c).cast("double").alias(c) for c in self.feature_columns],
+            *[
+                F.when(F.abs(value) < float("inf"), value).alias(name)
+                for name, value in numeric_features.items()
+            ],
         )
+        observed = songs.agg(
+            *[F.count(name).alias(name) for name in self.feature_columns]
+        ).first()
+        self.feature_columns = [name for name in self.feature_columns if observed[name] > 0]
+        if not self.feature_columns:
+            raise ValueError("No usable numeric song features were found.")
 
         self.pipeline_model = self._build_pipeline(self.feature_columns).fit(songs)
         self._index(songs)
