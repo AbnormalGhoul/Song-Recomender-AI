@@ -11,6 +11,7 @@ from src.config import (
     MONGODB_COLLECTION,
     MONGODB_DATABASE,
     MONGODB_URI,
+    TIMBRE_FEATURES,
 )
 
 
@@ -174,6 +175,7 @@ class SongDatabase:
             "key", "key_confidence", "mode", "mode_confidence",
             "time_signature", "time_signature_confidence",
             "artist_familiarity", "artist_hotness", "song_hotness", "year",
+            *TIMBRE_FEATURES,
         ]
 
         projection = {field: 1 for field in fields}

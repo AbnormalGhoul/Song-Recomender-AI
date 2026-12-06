@@ -62,7 +62,7 @@ Compose network on port `27017`.
 Place the Million Song Dataset HDF5 files in `data/`. For a tar archive, you may also put the whole archive file there. (e.g., `data/msd.tar.gz`.)
 
 ```bash
-docker compose run --rm app python -m src.data_handling.ingest --path data/
+docker compose run --rm app python -m src.data_handling.ingest --path data/[ARCHIVE.tar.gz]
 docker compose run --rm app python -m src.database.validate_db
 docker compose run --rm app python -m src.main --title "Song Title" --artist "Artist Name"
 ```
@@ -94,6 +94,8 @@ python -m src.main --title "Song Title" --artist "Artist Name"
 ```
 
 Tune DBSCAN with `--eps`, `--min-samples`, and `--recommendations` as needed.
+The default radius is `3.0` when the catalog has usable timbre features and
+`0.5` for scalar-only data. Tune again for other catalogs.
 
 To capture fit time, repeated query latency, and Recall@10 against an exact
 full-catalog scan, run the DBSCAN benchmark. It fits once, warms the query path,
@@ -172,7 +174,7 @@ We implement four different machine learning approaches to compare recommendatio
 ## Data Preparation & Schema
 - **Reduction:** Selects identity fields, year/release, and a compact set of useful numeric analysis features from the HDF5 dataset.
 - **Cleansing:** Skips unreadable HDF5 files and records without title or artist; decodes byte strings; normalizes whitespace/case for lookup; converts non-finite numbers to null.
-- **Transformation:** Extracts scalar values from MSD HDF5 groups; standardizes numeric fields handling missing values via median imputation.
+- **Transformation:** Extracts scalar values and summarizes each of the 12 segment timbre coefficients with a mean and population standard deviation.
 - **Storage:** Uses one MongoDB document per song and bulk upserts to support repeatable ingestion.
 
 ### MongoDB Document Schema
@@ -186,6 +188,7 @@ Each song document in MongoDB is structured with the following key fields:
 - `release`: string (Album release name)
 - `artist_id`: string (Unique identifier for the artist)
 - `duration`, `tempo`, `loudness`: float (Audio features)
+- `timbre_mean_01` through `timbre_mean_12` and `timbre_std_01` through `timbre_std_12`: floats (Track-level summaries of segment timbre, when available)
 - `key`, `mode`, `time_signature`: float (Musical features)
 - `key_confidence`, `mode_confidence`, `time_signature_confidence`: float
 - `artist_familiarity`, `artist_hotness`, `song_hotness`: float (Popularity metrics)

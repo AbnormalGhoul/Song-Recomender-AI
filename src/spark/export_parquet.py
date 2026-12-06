@@ -18,7 +18,7 @@ from pathlib import Path
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from src.config import PARQUET_DIR
+from src.config import PARQUET_DIR, TIMBRE_FEATURES
 from src.spark.session import get_spark, read_mongo_songs
 
 ID_COLUMNS = ["song_id", "track_id", "title", "artist", "release", "artist_id"]
@@ -38,6 +38,7 @@ NUMERIC_COLUMNS = [
     "artist_hotness",
     "song_hotness",
     "year",
+    *TIMBRE_FEATURES,
 ]
 
 

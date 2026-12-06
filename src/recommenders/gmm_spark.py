@@ -5,7 +5,7 @@ from pyspark.ml.functions import vector_to_array
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from src.config import DEFAULT_RECOMMENDATION_COUNT
+from src.config import DEFAULT_RECOMMENDATION_COUNT, TIMBRE_FEATURES
 
 
 class SparkGMMRecommender:
@@ -18,7 +18,10 @@ class SparkGMMRecommender:
         self.scored_songs: DataFrame | None = None
 
     def fit(self, songs: DataFrame) -> "SparkGMMRecommender":
-        features = [name for name in ("duration", "tempo", "loudness") if name in songs.columns]
+        features = [
+            name for name in ("duration", "tempo", "loudness", *TIMBRE_FEATURES)
+            if name in songs.columns
+        ]
         if not features:
             raise ValueError("No numeric song feature columns were found for GMM.")
         meta = [name for name in ("song_id", "title", "artist") if name in songs.columns]
