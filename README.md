@@ -117,7 +117,8 @@ docker compose run --rm app python -m src.spark.knn_job recommend --load-model -
 
 ## Streamlit UI
 
-After installing `requirements.txt`, run this from the repository root:
+After installing `requirements.txt`, run this from the repository root on Linux
+or macOS. For native Windows, use the PowerShell setup below.
 
 ```bash
 python -m streamlit run src/streamlit_app.py
@@ -136,17 +137,25 @@ especially for DBSCAN.
 The UI uses Spark and Java and reads from MongoDB directly.
 
 On native Windows, Spark also needs the [Hadoop Windows tools](https://github.com/dotnet/spark/blob/main/docs/building/windows-instructions.md#pre-requisites).
-Put them in `.venv/hadoop-windows/bin` or set `HADOOP_HOME` to the directory
-containing their `bin` folder. Local Spark uses Java from `JAVA_HOME` or your
-`PATH`. To use the project's virtual environment from PowerShell:
+The commands below assume the tools are installed in `.venv/hadoop-windows/bin`
+and `java.exe` is on `PATH`. Run them in the PowerShell session where you start
+Streamlit. If the Hadoop tools are installed elsewhere, point `HADOOP_HOME` to
+the directory containing their `bin` folder.
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run src/streamlit_app.py
+$env:JAVA_HOME = Split-Path -Parent (Split-Path -Parent (Get-Command java.exe).Source)
+$env:HADOOP_HOME = (Resolve-Path .\.venv\hadoop-windows).Path
+$env:PATH = "$env:HADOOP_HOME\bin;$env:PATH"
+$env:SPARK_LOCAL_IP = '127.0.0.1'
+$env:SPARK_MASTER = 'local[4]'
+$env:SPARK_SHUFFLE_PARTITIONS = '8'
+$env:PYSPARK_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $env:PYSPARK_PYTHON -m streamlit run src/streamlit_app.py
 ```
 
-To use the Compose MongoDB service, build and run the UI in the existing app
-container. It uses the catalog in the Compose MongoDB volume and can import from
-the mounted `data/` directory when that volume is empty.
+Docker Compose uses the Linux app image with Java already installed. The app
+uses the Compose MongoDB volume and can import from the mounted `data/`
+directory when that volume is empty.
 
 ```bash
 docker compose build app
