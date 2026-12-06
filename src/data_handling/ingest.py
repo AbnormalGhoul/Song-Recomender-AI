@@ -2,6 +2,7 @@
 
 import argparse
 import time
+from itertools import chain
 from pathlib import Path
 from typing import Iterator
 
@@ -13,12 +14,12 @@ from src.data_handling.msd_parser import (
 )
 from src.database.database import SongDatabase
 
+ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar")
+
 
 def records_from_path(path: Path) -> Iterator[dict]:
     """Yield records from an HDF5 file, directory, or tar archive."""
-    if path.is_file() and path.name.lower().endswith(
-        (".tar.gz", ".tgz", ".tar")
-    ):
+    if path.is_file() and path.name.lower().endswith(ARCHIVE_SUFFIXES):
         yield from iter_archive_h5(path)
 
     elif path.is_file() and path.suffix.lower() in {".h5", ".hdf5"}:
@@ -35,10 +36,37 @@ def records_from_path(path: Path) -> Iterator[dict]:
             except (OSError, KeyError, ValueError) as exc:
                 print(f"Skipping {h5_path}: {exc}")
 
+        for archive_path in sorted(path.rglob("*")):
+            if archive_path.name.lower().endswith(ARCHIVE_SUFFIXES) and archive_path.is_file():
+                yield from iter_archive_h5(archive_path)
+
     else:
         raise FileNotFoundError(
             f"No HDF5 directory, archive, or file found at {path}"
         )
+
+
+def ensure_song_catalog(path: Path = DATA_DIR) -> None:
+    """Use the existing catalog or import songs from the local dataset."""
+    with SongDatabase() as database:
+        songs = database.collection
+        assert songs is not None
+
+        imports = songs.database["song_catalog_imports"]
+        import_key = {"_id": songs.name}
+        if songs.find_one({}, {"_id": 1}) and imports.find_one(import_key) is None:
+            return
+
+        records = records_from_path(path)
+        first_song = next(records, None)
+        if first_song is None:
+            raise ValueError(f"No usable song records found in {path}.")
+
+        # An interrupted import leaves a marker so startup can retry the upserts.
+        imports.update_one(import_key, {"$set": {"pending": True}}, upsert=True)
+        database.create_indexes()
+        database.insert_songs(chain((first_song,), records))
+        imports.delete_one(import_key)
 
 
 def ingest(path: Path, batch_size: int = BATCH_SIZE) -> dict:

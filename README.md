@@ -115,6 +115,53 @@ docker compose run --rm app python -m src.spark.knn_job recommend --load-model -
 
 *(Alternatively, you can run `./start.sh` to see a quick overview of the available project commands).*
 
+## Streamlit UI
+
+After installing `requirements.txt`, run this from the repository root on Linux
+or macOS. For native Windows, use the PowerShell setup below.
+
+```bash
+python -m streamlit run src/streamlit_app.py
+```
+
+On first load, the app checks MongoDB for songs. If the catalog is empty, it
+imports the Million Song Dataset from `data/`. Place extracted `.h5` files or a
+`.tar.gz`, `.tgz`, or `.tar` archive there. If startup fails, fix the connection
+or dataset and click **Retry**.
+
+Enter a song title and artist, choose an algorithm, and submit to see ranked
+recommendations. KNN is selected by default. The UI trains each selected
+algorithm on the MongoDB catalog the first time you use it and reuses the
+fitted model until Streamlit restarts. The first search takes longer,
+especially for DBSCAN.
+The UI uses Spark and Java and reads from MongoDB directly.
+
+On native Windows, Spark also needs the [Hadoop Windows tools](https://github.com/dotnet/spark/blob/main/docs/building/windows-instructions.md#pre-requisites).
+The commands below assume the tools are installed in `.venv/hadoop-windows/bin`
+and `java.exe` is on `PATH`. Run them in the PowerShell session where you start
+Streamlit. If the Hadoop tools are installed elsewhere, point `HADOOP_HOME` to
+the directory containing their `bin` folder.
+
+```powershell
+$env:JAVA_HOME = Split-Path -Parent (Split-Path -Parent (Get-Command java.exe).Source)
+$env:HADOOP_HOME = (Resolve-Path .\.venv\hadoop-windows).Path
+$env:PATH = "$env:HADOOP_HOME\bin;$env:PATH"
+$env:SPARK_LOCAL_IP = '127.0.0.1'
+$env:SPARK_MASTER = 'local[4]'
+$env:SPARK_SHUFFLE_PARTITIONS = '8'
+$env:PYSPARK_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $env:PYSPARK_PYTHON -m streamlit run src/streamlit_app.py
+```
+
+Docker Compose uses the Linux app image with Java already installed. The app
+uses the Compose MongoDB volume and can import from the mounted `data/`
+directory when that volume is empty.
+
+```bash
+docker compose build app
+docker compose run --rm -p 127.0.0.1:8501:8501 app python -m streamlit run src/streamlit_app.py --server.address 0.0.0.0
+```
+
 ## Recommender Models
 We implement four different machine learning approaches to compare recommendation quality:
 - **KNN (K-Nearest Neighbors):** Finds the closest songs in the feature space using cosine similarity.

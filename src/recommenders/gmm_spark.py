@@ -19,6 +19,8 @@ class SparkGMMRecommender:
 
     def fit(self, songs: DataFrame) -> "SparkGMMRecommender":
         features = [name for name in ("duration", "tempo", "loudness") if name in songs.columns]
+        if not features:
+            raise ValueError("No numeric song feature columns were found for GMM.")
         meta = [name for name in ("song_id", "title", "artist") if name in songs.columns]
         clean_features = []
 
@@ -33,6 +35,8 @@ class SparkGMMRecommender:
         ).first()
 
         features = [name for name in features if stats[f"{name}_min"] != stats[f"{name}_max"]]
+        if not features:
+            raise ValueError("No varying numeric song features were found for GMM.")
 
         imputed = [f"{name}_imputed" for name in features]
         pipeline = Pipeline(stages=[
@@ -52,6 +56,8 @@ class SparkGMMRecommender:
         songs = self.scored_songs
 
         seed = songs.filter(F.col("song_id") == song_id).select("features", "cluster").first()
+        if seed is None:
+            raise ValueError(f"Song not found: {song_id}")
 
         seed_features = F.lit([float(value) for value in seed.features])
         squared_gaps = F.zip_with(
