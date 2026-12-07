@@ -16,6 +16,7 @@ BATCH_SIZE = 500
 DEFAULT_RECOMMENDATION_COUNT = 10
 
 # Features used for clustering and similarity comparisons.
+TIMBRE_COEFFICIENTS = 12
 SONG_FEATURES = [
     "duration",
     "tempo",
@@ -24,7 +25,33 @@ SONG_FEATURES = [
     "mode",
     "time_signature",
     "year",
+    # Keep the means before the standard deviations to match the HDF5 parser.
+    "timbre_mean_01",
+    "timbre_mean_02",
+    "timbre_mean_03",
+    "timbre_mean_04",
+    "timbre_mean_05",
+    "timbre_mean_06",
+    "timbre_mean_07",
+    "timbre_mean_08",
+    "timbre_mean_09",
+    "timbre_mean_10",
+    "timbre_mean_11",
+    "timbre_mean_12",
+    "timbre_std_01",
+    "timbre_std_02",
+    "timbre_std_03",
+    "timbre_std_04",
+    "timbre_std_05",
+    "timbre_std_06",
+    "timbre_std_07",
+    "timbre_std_08",
+    "timbre_std_09",
+    "timbre_std_10",
+    "timbre_std_11",
+    "timbre_std_12",
 ]
+TIMBRE_FEATURES = [name for name in SONG_FEATURES if name.startswith("timbre_")]
 
 # MongoDB indexes used to avoid duplicate songs and speed up lookups.
 UNIQUE_SONG_FIELD = "track_id"

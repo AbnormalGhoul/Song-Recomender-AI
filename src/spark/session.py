@@ -46,6 +46,7 @@ def read_mongo_songs(
     """Load the songs collection from MongoDB as a Spark DataFrame."""
     return (
         spark.read.format("mongodb")
+        .option("spark.mongodb.read.connection.uri", MONGODB_URI)
         .option("database", database)
         .option("collection", collection)
         .load()

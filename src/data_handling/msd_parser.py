@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Iterator
 
 import h5py
+import numpy as np
 
-from src.config import DATA_DIR
+from src.config import DATA_DIR, TIMBRE_COEFFICIENTS, TIMBRE_FEATURES
 
 
 def _decode(value):
@@ -19,6 +20,27 @@ def _decode(value):
         return value.decode("utf-8", errors="replace").strip()
 
     return value
+
+
+def _read_timbre(h5: h5py.File) -> dict[str, float]:
+    """Summarize segment timbre as one mean and population deviation per coefficient."""
+    dataset = h5.get("analysis/segments_timbre")
+    if (
+        not isinstance(dataset, h5py.Dataset)
+        or dataset.ndim != 2
+        or dataset.shape[1] != TIMBRE_COEFFICIENTS
+        or dataset.dtype.kind not in "fiu"
+    ):
+        return {}
+
+    segments = dataset[...].astype(np.float64, copy=False)
+    if not np.isfinite(segments).all():
+        segments = segments[np.isfinite(segments).all(axis=1)]
+    if not len(segments):
+        return {}
+
+    values = np.concatenate((segments.mean(axis=0), segments.std(axis=0)))
+    return dict(zip(TIMBRE_FEATURES, values.tolist()))
 
 
 def _read_song(h5: h5py.File) -> dict:
@@ -68,6 +90,8 @@ def _read_song(h5: h5py.File) -> dict:
                     record[field] = float(value)
                 except (TypeError, ValueError):
                     record[field] = None
+
+    record.update(_read_timbre(h5))
 
     # Keep consistent names for database queries and recommendation code.
     record["title"] = str(record.get("title") or "").strip()
